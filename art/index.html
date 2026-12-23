@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>Neko Heist Art Library</title>
+		<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+body {
+	color: white;
+	background-color: black;
+	overflow: hidden;
+	touch-action: none;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status, #status-splash, #status-progress {
+	position: absolute;
+	left: 0;
+	right: 0;
+}
+
+#status, #status-splash {
+	top: 0;
+	bottom: 0;
+}
+
+#status {
+	background-color: #242424;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	visibility: hidden;
+}
+
+#status-splash {
+	max-height: 100%;
+	max-width: 100%;
+	margin: auto;
+}
+
+#status-splash.show-image--false {
+	display: none;
+}
+
+#status-splash.fullsize--true {
+	height: 100%;
+	width: 100%;
+	object-fit: contain;
+}
+
+#status-splash.use-filter--false {
+	image-rendering: pixelated;
+}
+
+#status-progress, #status-notice {
+	display: none;
+}
+
+#status-progress {
+	bottom: 10%;
+	width: 50%;
+	margin: 0 auto;
+}
+
+#status-notice {
+	background-color: #5b3943;
+	border-radius: 0.5rem;
+	border: 1px solid #9b3943;
+	color: #e0e0e0;
+	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
+	line-height: 1.3;
+	margin: 0 2rem;
+	overflow: hidden;
+	padding: 1rem;
+	text-align: center;
+	z-index: 1;
+}
+		</style>
+		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+	</head>
+	<body>
+		<canvas id="canvas">
+			Your browser does not support the canvas tag.
+		</canvas>
+
+		<noscript>
+			Your browser does not support JavaScript.
+		</noscript>
+
+		<div id="status">
+			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="index.png" alt="">
+			<progress id="status-progress"></progress>
+			<div id="status-notice"></div>
+		</div>
+
+		<style>
+#lock { position: absolute; inset: 0; z-index: 2; background: #1c1828; display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 3vh; font: bold 18px 'Trebuchet MS', sans-serif; }
+#lock[hidden] { display: none; }
+#lock img { height: 42vh; max-width: 92vw; object-fit: cover; }
+#lock div { display: flex; gap: 8px; }
+#lock input, #lock button { font: inherit; height: 46px; box-sizing: border-box; border: 3px solid #0d0a16; border-radius: 0; color: #fff; }
+#lock input { width: 210px; padding: 0 12px; background: #2b2540; -webkit-user-select: text; user-select: text; }
+#lock button { padding: 0 20px; background: #e0423f; }
+#lock button:disabled { background: #6a6285; }
+#lock p { margin: 0; min-height: 24px; color: #ffd23f; text-align: center; }
+</style>
+<form id="lock" hidden>
+	<img src="../index.png" alt="Neko Heist art library">
+	<div><input type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" required><button>Open</button></div>
+	<p role="status"></p>
+</form>
+<script>
+// The data of the library is encrypted (tools/lock_library.mjs). The key is made from the password and stays in this browser.
+{
+	const LOCK = {"salt":"6O5CwfjbbkiI8o9kzR25mA==","iterations":1000000,"check":"BWlfcwOvO7Mhi6CBFYS0Wo76lkgnCC/kpzRTo/3rTY8="};
+	const SAVED = 'neko-library-key';
+	const form = document.getElementById('lock'), input = form.querySelector('input'), button = form.querySelector('button'), note = form.querySelector('p');
+	const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+	const open = (key, data) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12) }, key, data.subarray(12));
+
+	/** The key if it is the right one, otherwise null. */
+	async function tryKey(raw) {
+		try {
+			const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+			await open(key, bytes(LOCK.check));
+			return key;
+		} catch { return null; }
+	}
+
+	async function keyFrom(password) {
+		const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize()), 'PBKDF2', false, ['deriveBits']);
+		return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(LOCK.salt), iterations: LOCK.iterations }, base, 256));
+	}
+
+	function ask() {
+		form.hidden = false;
+		return new Promise((done) => form.addEventListener('submit', async (event) => {
+			event.preventDefault();
+			button.disabled = true;
+			note.textContent = 'Checking…';
+			const raw = await keyFrom(input.value), key = await tryKey(raw);
+			button.disabled = false;
+			note.textContent = key ? '' : 'Wrong password.';
+			if (!key) return input.select();
+			try { localStorage.setItem(SAVED, btoa(String.fromCharCode(...raw))); } catch { /* private window: ask again next time */ }
+			input.blur();
+			form.hidden = true;
+			done(key);
+		}));
+	}
+
+	async function unlock() {
+		if (!window.crypto?.subtle) {
+			form.hidden = false;
+			button.disabled = input.disabled = true;
+			note.textContent = 'Please open this page with https.';
+			return new Promise(() => {});
+		}
+		let saved = null;
+		try { saved = localStorage.getItem(SAVED); } catch { /* not allowed */ }
+		return (saved && await tryKey(bytes(saved))) || ask();
+	}
+
+	const unlocked = unlock(), load = window.fetch;
+	window.fetch = async (file, ...rest) => {
+		if (!/\.pck$/.test(new URL(file.url ?? file, location.href).pathname)) return load(file, ...rest);
+		const [key, response] = await Promise.all([unlocked, load(file, ...rest)]);
+		if (!response.ok) return response;
+		const data = await open(key, new Uint8Array(await response.arrayBuffer()));
+		return new Response(data, { headers: { 'Content-Length': data.byteLength } }); // the engine wants to know the size
+	};
+}
+</script>
+<script src="index.js"></script>
+		<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13358000,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_THREADS_ENABLED = false;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const statusProgress = document.getElementById('status-progress');
+	const statusNotice = document.getElementById('status-notice');
+
+	let initializing = true;
+	let statusMode = '';
+
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) {
+			return;
+		}
+		if (mode === 'hidden') {
+			statusOverlay.remove();
+			initializing = false;
+			return;
+		}
+		statusOverlay.style.visibility = 'visible';
+		statusProgress.style.display = mode === 'progress' ? 'block' : 'none';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusMode = mode;
+	}
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		const lines = text.split('\n');
+		lines.forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+	}
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('An unknown error occurred.');
+		}
+		setStatusMode('notice');
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
+			let serviceWorkerRegistrationPromise;
+			try {
+				serviceWorkerRegistrationPromise = navigator.serviceWorker.getRegistration();
+			} catch (err) {
+				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
+			}
+			// There's a chance that installing the service worker would fix the issue
+			Promise.race([
+				serviceWorkerRegistrationPromise.then((registration) => {
+					if (registration != null) {
+						return Promise.reject(new Error('Service worker already exists.'));
+					}
+					return registration;
+				}).then(() => engine.installServiceWorker()),
+				// For some reason, `getRegistration()` can stall
+				new Promise((resolve) => {
+					setTimeout(() => resolve(), 2000);
+				}),
+			]).then(() => {
+				// Reload if there was no error.
+				window.location.reload();
+			}).catch((err) => {
+				console.error('Error while registering service worker:', err);
+			});
+		} else {
+			// Display the message as usual
+			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
+			displayFailureNotice(missingMsg + missing.join('\n'));
+		}
+	} else {
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					statusProgress.value = current;
+					statusProgress.max = total;
+				} else {
+					statusProgress.removeAttribute('value');
+					statusProgress.removeAttribute('max');
+				}
+			},
+		}).then(() => {
+			setStatusMode('hidden');
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>
+
